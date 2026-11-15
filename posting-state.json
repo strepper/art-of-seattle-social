@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "account": "artofseattleguide",
+  "timezone": "America/Los_Angeles",
+  "cadence": "Monday and Thursday at 11 a.m.",
+  "freeOnly": true,
+  "personalProfilesProhibited": true,
+  "cloudPublishingEnabled": false,
+  "lease": null,
+  "posts": [
+    {
+      "id": "art-of-seattle-introduction-20261114",
+      "kind": "introduction",
+      "status": "published_verified",
+      "url": "https://www.instagram.com/p/DfwNXRdOGso/",
+      "observed_at": "2026-11-15T07:10:10Z",
+      "eventKeys": []
+    }
+  ],
+  "slotStates": {},
+  "attempts": []
+}

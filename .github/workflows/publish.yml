@@ -1,0 +1,153 @@
+name: Art of Seattle Instagram posts
+
+on:
+  schedule:
+    # Two UTC windows cover 10:30 Pacific in either DST state. Local-time
+    # guards make only the correct window act; Actions timing remains best-effort.
+    - cron: '30 17,18 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run (default), check-access (read only), or publish
+        type: choice
+        options: [dry-run, check-access, publish]
+        default: dry-run
+        required: true
+      as_of:
+        description: Optional timezone-aware timestamp for a read-only dry-run preview
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: art-of-seattle-instagram-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check Pillow==12.1.0
+      - name: Run publisher safety tests
+        run: python -m unittest -v test_publisher.py
+
+      - name: Read-only dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run'
+        env:
+          DRY_RUN_AS_OF: ${{ inputs.as_of }}
+        run: |
+          if [ -n "$DRY_RUN_AS_OF" ]; then
+            python publisher.py dry-run --now "$DRY_RUN_AS_OF" --github-summary "$GITHUB_STEP_SUMMARY"
+          else
+            python publisher.py dry-run --github-summary "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check Buffer channel (read only)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'check-access'
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
+          BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
+        run: python publisher.py check-access
+
+      - name: Prepare scheduled slot
+        id: prepare
+        if: (github.event_name == 'schedule' && vars.PUBLISHING_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && vars.PUBLISHING_ENABLED == 'true')
+        run: python publisher.py prepare --github-output "$GITHUB_OUTPUT"
+
+      - name: Commit durable intent and content-addressed card before Buffer mutation
+        id: intent_checkpoint
+        if: steps.prepare.outcome == 'success' && (steps.prepare.outputs.outcome == 'prepared' || steps.prepare.outputs.outcome == 'skipped' || steps.prepare.outputs.outcome == 'uncertain')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posting-state.json
+          if [ -d cards ]; then git add cards; fi
+          git diff --cached --quiet || git commit -m "Prepare Instagram event card ${{ steps.prepare.outputs.slot_id }}"
+          git push origin HEAD:main
+
+      - name: Pin image URL to the intent checkpoint commit
+        if: steps.intent_checkpoint.outcome == 'success' && steps.prepare.outputs.outcome == 'prepared'
+        run: python publisher.py pin-asset-url --slot-id "${{ steps.prepare.outputs.slot_id }}" --commit-sha "$(git rev-parse HEAD)"
+
+      - name: Commit immutable public image URL before Buffer mutation
+        id: asset_checkpoint
+        if: steps.intent_checkpoint.outcome == 'success' && steps.prepare.outputs.outcome == 'prepared'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posting-state.json
+          git diff --cached --quiet || git commit -m "Pin Instagram card asset ${{ steps.prepare.outputs.slot_id }}"
+          git push origin HEAD:main
+
+      - name: Arm this exact workflow attempt
+        if: steps.asset_checkpoint.outcome == 'success' && steps.prepare.outputs.outcome == 'prepared'
+        run: python publisher.py arm --slot-id "${{ steps.prepare.outputs.slot_id }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+
+      - name: Commit one-time create authorization before Buffer mutation
+        id: armed_checkpoint
+        if: steps.asset_checkpoint.outcome == 'success' && steps.prepare.outputs.outcome == 'prepared'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posting-state.json
+          git diff --cached --quiet || git commit -m "Arm Instagram post attempt ${{ steps.prepare.outputs.slot_id }}"
+          git push origin HEAD:main
+
+      - name: Create or reconcile Buffer post
+        id: send
+        if: steps.armed_checkpoint.outcome == 'success' && steps.prepare.outputs.outcome == 'prepared'
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
+          BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
+          PUBLISHING_ENABLED: ${{ vars.PUBLISHING_ENABLED }}
+        run: python publisher.py publish --slot-id "${{ steps.prepare.outputs.slot_id }}"
+
+      - name: Read-only reconciliation for an ambiguous earlier create
+        id: reconcile
+        if: (steps.prepare.outputs.outcome == 'uncertain') || (steps.prepare.outputs.outcome == 'already_handled' && steps.prepare.outputs.state_status == 'uncertain')
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
+          BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
+        run: python publisher.py reconcile --slot-id "${{ steps.prepare.outputs.slot_id }}"
+
+      - name: Read-only status sync for known Buffer posts
+        id: sync
+        if: always() && vars.PUBLISHING_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'))
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
+          BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
+        run: python publisher.py sync-status
+
+      - name: Commit final Buffer outcome
+        if: always() && (steps.prepare.outputs.outcome == 'prepared' || steps.prepare.outputs.outcome == 'skipped' || steps.prepare.outputs.outcome == 'uncertain' || (steps.prepare.outputs.outcome == 'already_handled' && steps.prepare.outputs.state_status == 'uncertain') || steps.sync.outcome == 'success' || steps.sync.outcome == 'failure')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posting-state.json
+          if [ -d cards ]; then git add cards; fi
+          git diff --cached --quiet || git commit -m "Record Instagram Buffer outcome ${{ steps.prepare.outputs.slot_id }}"
+          git push origin HEAD:main
+
+      - name: Fail the run after recording an unexpected publisher failure
+        if: steps.send.outcome == 'failure' || steps.reconcile.outcome == 'failure' || steps.sync.outcome == 'failure'
+        run: exit 1
+
+      - name: Explain disabled publishing
+        if: github.event_name == 'schedule' && vars.PUBLISHING_ENABLED != 'true'
+        run: echo "Cloud publishing is disabled; no state, media, or Buffer post was changed."
