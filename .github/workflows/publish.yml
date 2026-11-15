@@ -2,9 +2,9 @@ name: Art of Seattle Instagram posts
 
 on:
   schedule:
-    # Two UTC windows cover 10:30 Pacific in either DST state. Local-time
-    # guards make only the correct window act; Actions timing remains best-effort.
-    - cron: '30 17,18 * * 1,4'
+    # These UTC windows cover 10:30 preparation and a post-publication status
+    # check in both Pacific DST states. Slot state prevents a second post.
+    - cron: '30 17,18,19 * * 1,4'
   workflow_dispatch:
     inputs:
       mode:
