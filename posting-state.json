@@ -14,6 +14,16 @@
       "url": "https://www.instagram.com/p/DfwNXRdOGso/",
       "observed_at": "2026-11-15T07:10:10Z",
       "eventKeys": []
+    },
+    {
+      "id": "6b1daf4c28952266ed5c1ac6",
+      "event_id": "exhibition:decad-arts-at-king-street-2026",
+      "event_key": "exhibition:decad-arts-at-king-street-2026|2026-12-03|2027-02-06",
+      "status": "scheduled",
+      "due_at": "2026-12-14T19:00:00.000Z",
+      "external_link": null,
+      "live_verified": false,
+      "observed_at": "2026-12-12T20:42:22.990324+00:00"
     }
   ],
   "slotStates": {
@@ -22,11 +32,17 @@
       "event_id": "exhibition:decad-arts-at-king-street-2026",
       "event_key": "exhibition:decad-arts-at-king-street-2026|2026-12-03|2027-02-06",
       "source_url": "https://artbeat.seattle.gov/2026/11/23/decad/",
-      "caption": "Decad\nOn view through February 6, 2027 · ARTS at King Street Station\nDetails from the organizers: https://artbeat.seattle.gov/2026/11/23/decad/\nExplore more Seattle art: https://artofseattle.com/this-week\n#SeattleArt #ArtOfSeattle",
+      "caption": "Decad\nOn view through February 6, 2027 · ARTS at King Street Station\nDetails from the organizers: https://artbeat.seattle.gov/2026/11/23/decad/\nExplore more Seattle art: https://artofseattle.com/this-week\n#SeattleArt #ArtOfSeattle ",
       "due_at": "2026-12-14T19:00:00+00:00",
       "origin": "buffer_queue",
       "status": "scheduled",
-      "live_verified": false
+      "live_verified": false,
+      "reconciliation": "preexisting_queue",
+      "buffer_post_id": "6b1daf4c28952266ed5c1ac6",
+      "buffer_status": "scheduled",
+      "buffer_due_at": "2026-12-14T19:00:00.000Z",
+      "buffer_external_link": null,
+      "updated_at": "2026-12-12T20:42:22.990324+00:00"
     }
   },
   "attempts": [],
