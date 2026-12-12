@@ -5,7 +5,6 @@
   "cadence": "Monday and Thursday at 11 a.m.",
   "freeOnly": true,
   "personalProfilesProhibited": true,
-  "cloudPublishingEnabled": false,
   "lease": null,
   "posts": [
     {
@@ -17,6 +16,19 @@
       "eventKeys": []
     }
   ],
-  "slotStates": {},
-  "attempts": []
+  "slotStates": {
+    "2026-12-14-monday": {
+      "slot_id": "2026-12-14-monday",
+      "event_id": "exhibition:decad-arts-at-king-street-2026",
+      "event_key": "exhibition:decad-arts-at-king-street-2026|2026-12-03|2027-02-06",
+      "source_url": "https://artbeat.seattle.gov/2026/11/23/decad/",
+      "caption": "Decad\nOn view through February 6, 2027 · ARTS at King Street Station\nDetails from the organizers: https://artbeat.seattle.gov/2026/11/23/decad/\nExplore more Seattle art: https://artofseattle.com/this-week\n#SeattleArt #ArtOfSeattle",
+      "due_at": "2026-12-14T19:00:00+00:00",
+      "origin": "buffer_queue",
+      "status": "scheduled",
+      "live_verified": false
+    }
+  },
+  "attempts": [],
+  "publishingControl": "GitHub Actions variable PUBLISHING_ENABLED"
 }

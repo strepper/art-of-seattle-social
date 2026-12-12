@@ -1,6 +1,6 @@
 # Art of Seattle Instagram cloud publisher
 
-Small GitHub Actions publisher for the existing @artofseattleguide account. The workflow is deliberately disabled until a Buffer channel has been connected and read-only verified.
+Small GitHub Actions publisher for the existing @artofseattleguide account. The GitHub Actions variable PUBLISHING_ENABLED controls live publishing. The channel is checked before every send.
 
 ## Preview without publishing
 
@@ -39,7 +39,7 @@ Each post uses the original text-and-shape 1080×1350 PNG renderer copied from t
 - Target is hard-coded to `artofseattleguide`; live Buffer channel lookup must match configured organization and channel IDs, service `instagram`, exact channel username, and Instagram profile URL. Disconnected, locked, or paused channels stop the run.
 - `PUBLISHING_ENABLED` must be set to the repository variable `true`; it is absent/false by default. API access uses the `BUFFER_API_KEY` Actions secret and organization/channel ID repository variables. The account-based Buffer key is never written or logged.
 - Scheduled triggers cover 10:30 Pacific preparation and a later status check after publication in both DST states. Buffer receives an 11:00 Pacific custom due time when the action starts before then; a delayed run can schedule up to two hours after 11:00 on that same day. Later triggers read back the same slot without creating another post. It does not catch up on another date. Once a slot is prepared, skipped, held, scheduled, sent, or uncertain, it cannot be reused. GitHub timing is best-effort.
-- One job runs at a time. The code caps publishing to two posts in a Pacific week, suppresses an event identity/date for 28 days, and reconciles exact caption and due-time matches before create.
+- One job runs at a time. The code holds a new post when that Pacific day already has one, caps publishing to two posts in a Pacific week, suppresses an event identity/date for 28 days, and reconciles exact caption and due-time matches before create.
 - Each enabled run reads Buffer status for stored post IDs, checking exact caption and channel. A post is marked `sent` only when Buffer reports `sent` and returns an Instagram post permalink; without that permalink, it remains `sent_unverified`. Scheduled status never implies a live Instagram post.
 - A network timeout after `createPost` is uncertain. The publisher performs read-only reconciliation and never retries the mutation. It records held/uncertain failures. Buffer GraphQL errors are inspected even when HTTP status is 200. It does not retry 429 or mutation errors.
 - The workflow dispatch default is read-only `dry-run`. It accepts optional `as_of` for a simulated slot and writes the selection, caption, alt text, and render result to the run summary; this timestamp is available only in dry-run mode. Dry-run does not require credentials and never writes files. `check-access` is read-only.
@@ -59,5 +59,7 @@ Requires Python 3.12 and Pillow 12.1.0.
 python -m unittest -v test_publisher.py
 python publisher.py dry-run --events /path/to/feed-fixture.json --state /tmp/posting-state.json --now 2026-11-16T18:30:00Z
 ```
+
+Posts queued manually before activation can be reserved in slotStates with origin buffer_queue and status scheduled. A reserved date cannot trigger a second post. With configured IDs, check-access verifies the queue without logging its contents. Status sync links a reservation to one post with matching channel, time and caption and checks its publication thereafter.
 
 The test fixture dates are synthetic and are not live posting instructions. Do not run `publish` locally or add real credentials to files.

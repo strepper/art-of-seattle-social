@@ -650,6 +650,12 @@ def publish(state_path: Path, slot_id: str, token: str, org_id: str, channel_id:
         _record_post(state, intent, matching[0], now, "reconciled")
         _atomic_json(state_path, state)
         return intent
+    if any(row.get("status") in ("scheduled", "sending", "sent") and _post_time(row)
+           and _post_time(row).astimezone(TZ).date() == local_due.date() for row in existing):
+        intent["status"] = "held"
+        intent["reason"] = "a post already occupies this Pacific date"
+        _atomic_json(state_path, state)
+        return intent
     if _weekly_count(state, existing, local_due.date()) >= 2:
         intent["status"] = "held"
         intent["reason"] = "two posts already exist in this Pacific week"
@@ -727,16 +733,39 @@ def reconcile(state_path: Path, slot_id: str, token: str, org_id: str, channel_i
     return intent
 
 
+def _queued_matches(state: dict, rows: list[dict], channel_id: str) -> list[tuple[dict, dict]]:
+    """Identify only posts explicitly reserved in Buffer before automation started."""
+    found = []
+    for item in state.get("slotStates", {}).values():
+        if item.get("origin") != "buffer_queue" or item.get("status") != "scheduled" or item.get("buffer_post_id"):
+            continue
+        due = _parse_dt(item["due_at"])
+        matches = [r for r in rows if r.get("channelId") == channel_id and r.get("id")
+                   and r.get("dueAt") and _parse_dt(r["dueAt"]) == due]
+        if len(matches) != 1:
+            raise SafeError("expected exactly one existing Buffer post at the reserved time")
+        row = matches[0]
+        # The web editor can append an invisible marker after links.
+        if ((row.get("text") or "").replace("\ufeff", "").strip() != item["caption"].strip()
+                or row.get("status") not in ("scheduled", "sending", "sent")):
+            raise SafeError("reserved Buffer post does not match the expected caption or status")
+        found.append((item, row))
+    return found
+
+
 def sync_status(state_path: Path, token: str, org_id: str, channel_id: str, now: datetime) -> dict:
     """Read Buffer post status for known IDs; this function never creates or edits posts."""
     state = _read_json(state_path, {})
     known = [(slot, item) for slot, item in state.get("slotStates", {}).items()
              if item.get("buffer_post_id") and item.get("status") in ("scheduled", "sent", "sent_unverified", "sending", "error")]
-    if not known:
+    reserved = any(i.get("origin") == "buffer_queue" and i.get("status") == "scheduled"
+                   and not i.get("buffer_post_id") for i in state.get("slotStates", {}).values())
+    if not known and not reserved:
         return {"updated": [], "state": state}
     try:
         verify_channel(token, org_id, channel_id)
         rows = recent_posts(token, org_id, channel_id, now)
+        imported = _queued_matches(state, rows, channel_id)
     except SafeError as exc:
         # Read-only failure leaves publication state intact.
         for _, intent in known:
@@ -745,6 +774,10 @@ def sync_status(state_path: Path, token: str, org_id: str, channel_id: str, now:
         return {"updated": [], "error": str(exc), "state": state}
     by_id = {str(row.get("id")): row for row in rows if row.get("id")}
     updated = []
+    for intent, row in imported:
+        intent["caption"] = row["text"]
+        _record_post(state, intent, row, now, "preexisting_queue")
+        updated.append({"slot_id": intent["slot_id"], "event_id": intent["event_id"], "status": intent["status"]})
     for slot, intent in known:
         cleared_error = intent.pop("status_sync_error", None) is not None
         row = by_id.get(str(intent["buffer_post_id"]))
@@ -911,6 +944,10 @@ def main(argv: list[str] | None = None) -> int:
                 if not token:
                     raise SafeError("BUFFER_API_KEY is required for read-only channel verification")
                 channel = check_access(token, ORG_ID, CHANNEL_ID)
+                if ORG_ID and CHANNEL_ID:
+                    rows = recent_posts(token, ORG_ID, CHANNEL_ID, now)
+                    matches = _queued_matches(_read_json(args.state, {}), rows, CHANNEL_ID)
+                    channel.update(queue_verified=True, matching_posts=len(matches), send_performed=False)
                 print(json.dumps(channel, indent=2))
             elif args.mode == "sync-status":
                 if not token:

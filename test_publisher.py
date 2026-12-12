@@ -35,6 +35,52 @@ def feed_fixture():
 
 
 class PublisherTests(unittest.TestCase):
+    def test_import_single_preexisting_post_without_creating_anything(self):
+        now = dt("2026-12-12T20:45:00Z")
+        slot = "2026-12-14-monday"
+        item = {"slot_id": slot, "event_id": "evt", "event_key": "evt|2026-12-14|2026-12-14",
+                "origin": "buffer_queue", "status": "scheduled", "caption": "Title\nhttps://example.org",
+                "due_at": "2026-12-14T19:00:00Z"}
+        state = {"account": p.ACCOUNT, "posts": [], "slotStates": {slot: item}}
+        row = {"id": "p1", "channelId": "ch", "text": item["caption"] + "\ufeff", "status": "scheduled",
+               "dueAt": "2026-12-14T19:00:00.000Z"}
+        for rows in ([], [row, row], [dict(row, channelId="wrong")], [dict(row, text="different")],
+                     [dict(row, dueAt="2026-12-14T19:10:00Z")], [dict(row, status="error")]):
+            with self.assertRaises(p.SafeError):
+                p._queued_matches(state, rows, "ch")
+        with tempfile.TemporaryDirectory() as td, patch.object(p, "verify_channel"), \
+             patch.object(p, "recent_posts", return_value=[row]), \
+             patch.object(p, "_req", side_effect=AssertionError("no extra API calls")), \
+             patch.object(p, "fetch_feed", side_effect=AssertionError("no second post")):
+            path = Path(td) / "state.json"
+            path.write_text(json.dumps(state))
+            for _ in range(2):
+                result = p.sync_status(path, "test", "org", "ch", now)
+                self.assertEqual(len(result["state"]["posts"]), 1)
+                self.assertEqual(result["state"]["slotStates"][slot]["buffer_post_id"], "p1")
+            result = p.prepare(None, path, dt("2026-12-14T18:30:00Z"), True)
+            self.assertEqual(result["outcome"], "already_handled")
+            self.assertTrue(p._event_recent(result["state"], item, dt("2026-12-17T18:30:00Z")))
+            row.update(status="sent", externalLink="https://www.instagram.com/p/abc123/")
+            result = p.sync_status(path, "test", "org", "ch", dt("2026-12-14T19:30:00Z"))
+            self.assertTrue(result["state"]["slotStates"][slot]["live_verified"])
+
+    def test_other_scheduled_post_that_day_holds_a_new_event(self):
+        slot = "2026-11-16-monday"
+        intent = {"status": "armed", "armed_run": "100:1", "due_at": "2026-11-16T19:00:00Z",
+                  "caption": "second event", "asset_url": "https://example.org/card.png", "asset_commit": "a"*40}
+        first = {"id": "existing", "status": "scheduled", "dueAt": "2026-11-16T20:30:00Z", "text": "first event"}
+        with tempfile.TemporaryDirectory() as td, \
+             patch.dict("os.environ", {"GITHUB_RUN_ID": "100", "GITHUB_RUN_ATTEMPT": "1"}), \
+             patch.object(p, "verify_channel", return_value={"id": "ch"}), patch.object(p, "verify_public_asset"), \
+             patch.object(p, "recent_posts", return_value=[first]), \
+             patch.object(p, "_req", side_effect=AssertionError("must not create another post")):
+            path = Path(td) / "state.json"
+            path.write_text(json.dumps({"account": p.ACCOUNT, "posts": [], "slotStates": {slot: intent}}))
+            result = p.publish(path, slot, "test", "org", "ch", dt("2026-11-16T18:35:00Z"))
+            self.assertEqual(result["status"], "held")
+            self.assertIn("already occupies", result["reason"])
+
     def test_prior_slot_lifecycle_never_reopens_event_selection(self):
         now = dt("2026-11-16T19:00:00Z")
         handled = ("scheduled", "sent", "sent_unverified", "sending", "error", "uncertain", "held", "skipped")
