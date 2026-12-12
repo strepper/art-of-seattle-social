@@ -4,13 +4,14 @@ on:
   schedule:
     # These UTC windows cover 10:30 preparation and a post-publication status
     # check in both Pacific DST states. Slot state prevents a second post.
-    - cron: '30 17,18,19 * * 1,4'
+    - cron: '30 17 * * 1,4'
+    - cron: '30 18,19 * * 1,4'
   workflow_dispatch:
     inputs:
       mode:
         description: dry-run (default), check-access (read only), or publish
         type: choice
-        options: [dry-run, check-access, publish]
+        options: [dry-run, preview-next, check-access, publish]
         default: dry-run
         required: true
       as_of:
@@ -50,6 +51,10 @@ jobs:
           else
             python publisher.py dry-run --github-summary "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Preview upcoming event while offline
+        if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'preview-next') || (github.event_name == 'schedule' && vars.PUBLISHING_ENABLED != 'true' && github.event.schedule == '30 17 * * 1,4')
+        run: python publisher.py preview-next --github-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Check Buffer channel (read only)
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'check-access'

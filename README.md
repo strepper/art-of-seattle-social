@@ -2,6 +2,10 @@
 
 Small GitHub Actions publisher for the existing @artofseattleguide account. The workflow is deliberately disabled until a Buffer channel has been connected and read-only verified.
 
+## Preview without publishing
+
+While posting is off, Monday and Thursday previews appear in the Actions run summary. Select **preview-next** for a fresh preview anytime. The preview checks the feed at the actual time of the run and selects events for the upcoming posting date. It never loads Buffer credentials, creates a post or marks an event as used. Live posting checks the latest feed again.
+
 ## Data path
 
 The publisher reads only `https://artofseattle.com/instagram-feed.json`, generated from the current Art of Seattle source records. Expected public feed shape:

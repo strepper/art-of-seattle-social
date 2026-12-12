@@ -171,6 +171,30 @@ class PublisherTests(unittest.TestCase):
             self.assertIn("Send performed: **No**", summary.read_text())
             self.assertIn("A Curator’s Talk", summary.read_text())
 
+    def test_current_feed_can_preview_next_week_without_weakening_live_checks(self):
+        now = dt("2026-11-14T17:00:00Z")
+        slot = p.next_preview_slot(now)
+        self.assertEqual(slot, dt("2026-11-16T18:30:00Z"))
+        self.assertEqual(p.next_preview_slot(dt("2026-11-16T19:00:00Z")),dt("2026-11-19T18:30:00Z"))
+        feed = feed_fixture()
+        feed["generatedAt"] = "2026-11-14T16:00:00Z"
+        with tempfile.TemporaryDirectory() as path, patch.object(p, "verify_event_source"), contextlib.redirect_stdout(io.StringIO()):
+            root = Path(path)
+            state = root / "posting-state.json"
+            fpath = root / "feed.json"
+            fpath.write_text(json.dumps(feed))
+            with patch.object(p, "ROOT", root):
+                preview = p.dry_run(fpath, state, now, upcoming=True)
+                self.assertEqual(preview["outcome"],"prepared")
+                with self.assertRaises(p.SafeError):
+                    p.prepare(fpath, state, slot, persist=True, preview_checked_at=now)
+                with self.assertRaises(p.SafeError):
+                    p.prepare(fpath, state, slot, persist=True)
+                with self.assertRaises(p.SafeError):
+                    p.dry_run(fpath, state, dt("2026-11-17T16:00:00Z"), upcoming=True)
+            self.assertFalse(state.exists())
+            self.assertFalse((root/"cards").exists())
+
     def test_timestamp_override_is_dry_run_only(self):
         stamp = "2026-11-16T18:30:00Z"
         with patch.object(p, "dry_run", return_value={}) as dry, contextlib.redirect_stderr(io.StringIO()):

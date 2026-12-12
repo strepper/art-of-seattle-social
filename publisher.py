@@ -426,7 +426,9 @@ def _matching_posts(posts: list[dict], event: dict, due: datetime) -> list[dict]
     return out
 
 
-def prepare(events_path: Path | None, state_path: Path, now: datetime, persist: bool) -> dict:
+def prepare(events_path: Path | None, state_path: Path, now: datetime, persist: bool, *, preview_checked_at: datetime | None = None) -> dict:
+    if persist and preview_checked_at is not None:
+        raise SafeError("preview timestamps cannot be used for publishing")
     state = _read_json(state_path, {"schemaVersion": 1, "account": ACCOUNT, "timezone": "America/Los_Angeles", "posts": [], "slotStates": {}, "attempts": []})
     if state.get("account") != ACCOUNT:
         raise SafeError("posting state account allowlist mismatch")
@@ -456,7 +458,7 @@ def prepare(events_path: Path | None, state_path: Path, now: datetime, persist: 
         return {"outcome": "held", "slot_id": slot_id, "state_status": "held", "state": state, "persisted": persist}
     try:
         feed = json.loads(events_path.read_text(encoding="utf-8")) if events_path else fetch_feed()
-        validate_feed(feed, now)
+        validate_feed(feed, preview_checked_at or now)
     except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
         raise SafeError("public event feed is missing or malformed") from exc
     window = 7 if day.weekday() == 0 else 4
@@ -816,9 +818,23 @@ def _record_post(state: dict, intent: dict, post: dict, now: datetime, status: s
         state["posts"].append(record)
 
 
-def dry_run(events_path: Path | None, state_path: Path, now: datetime, github_summary: Path | None = None) -> dict:
+def next_preview_slot(now: datetime) -> datetime:
+    """Choose the next Pacific publication without pretending today's feed is fresh then."""
+    local = now.astimezone(TZ)
+    for delta in range(8):
+        day = local.date() + timedelta(days=delta)
+        due = datetime.combine(day, dtime(SLOT_HOUR), TZ)
+        if day.weekday() in (0, 3) and due > local:
+            return due - timedelta(minutes=30)
+    raise SafeError("cannot select preview slot")
+
+
+def dry_run(events_path: Path | None, state_path: Path, now: datetime, github_summary: Path | None = None, *, upcoming: bool = False) -> dict:
     # Read-only: validate and render to memory, never touch state or cards and never load credentials.
-    result = prepare(events_path, state_path, now, persist=False)
+    if upcoming:
+        result = prepare(events_path, state_path, next_preview_slot(now), persist=False, preview_checked_at=now)
+    else:
+        result = prepare(events_path, state_path, now, persist=False)
     if result["outcome"] == "prepared":
         intent = result["intent"]
         report = {"outcome": "dry_run_ready", "slot_id": intent["slot_id"], "event_id": intent["event_id"], "caption": intent["caption"], "alt_text": intent["alt_text"], "asset_sha256": intent["asset_sha256"], "rendered_dimensions": "1080x1350 PNG (renderer validation passed)", "due_at": intent["due_at"], "send_performed": False}
@@ -847,7 +863,7 @@ def dry_run(events_path: Path | None, state_path: Path, now: datetime, github_su
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("dry-run", "prepare", "pin-asset-url", "arm", "check-access", "publish", "reconcile", "sync-status"))
+    parser.add_argument("mode", choices=("preview-next", "dry-run", "prepare", "pin-asset-url", "arm", "check-access", "publish", "reconcile", "sync-status"))
     parser.add_argument("--now", help="UTC or timezone-aware ISO timestamp (dry-run only)")
     parser.add_argument("--events", type=Path, help="local feed fixture; default fetches the fixed public feed")
     parser.add_argument("--state", type=Path, default=ROOT / "posting-state.json")
@@ -862,7 +878,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.now and args.mode != "dry-run":
             raise SafeError("--now can only be used in dry-run mode")
         now = _parse_dt(args.now) if args.now else datetime.now(timezone.utc)
-        if args.mode == "dry-run":
+        if args.mode == "preview-next":
+            dry_run(args.events, args.state, now, args.github_summary, upcoming=True)
+        elif args.mode == "dry-run":
             dry_run(args.events, args.state, now, args.github_summary)
         elif args.mode == "prepare":
             result = prepare(args.events, args.state, now, persist=True)
