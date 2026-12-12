@@ -44,6 +44,8 @@ class PublisherTests(unittest.TestCase):
         state = {"account": p.ACCOUNT, "posts": [], "slotStates": {slot: item}}
         row = {"id": "p1", "channelId": "ch", "text": item["caption"] + "\ufeff", "status": "scheduled",
                "dueAt": "2026-12-14T19:00:00.000Z"}
+        same_minute = dict(row, dueAt="2026-12-14T19:00:12.000Z")
+        self.assertEqual(p._queued_matches(state, [same_minute], "ch"), [(item, same_minute)])
         for rows in ([], [row, row], [dict(row, channelId="wrong")], [dict(row, text="different")],
                      [dict(row, dueAt="2026-12-14T19:10:00Z")], [dict(row, status="error")]):
             with self.assertRaises(p.SafeError):
@@ -142,13 +144,14 @@ class PublisherTests(unittest.TestCase):
         def request(query, token, timeout=20):
             queries.append(query)
             if 'after:"cursor-1"' in query:
-                return {"posts": {"edges": [{"node": {"id": "p2"}}], "pageInfo": {"hasNextPage": False}}}
-            return {"posts": {"edges": [{"node": {"id": "p1"}}], "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"}}}
+                return {"posts": {"edges": [{"node": {"id": "p2", "channelId": "channel"}}], "pageInfo": {"hasNextPage": False}}}
+            return {"posts": {"edges": [{"node": {"id": "p1", "channelId": "channel"}}], "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"}}}
         with patch.object(p, "_req", side_effect=request):
             rows = p.recent_posts("secret-not-printed", "org", "channel", dt("2026-11-16T19:00:00Z"))
         self.assertEqual([row["id"] for row in rows], ["p1", "p2"])
-        self.assertEqual(len(queries), 2)
-        self.assertTrue(all("startDate:" in query and "field:createdAt" in query for query in queries))
+        self.assertEqual(len(queries), 4)
+        self.assertTrue(all("status:[scheduled]" in q and "startDate:" not in q and "field:dueAt" in q for q in queries[:2]))
+        self.assertTrue(all("startDate:" in q and "field:createdAt" in q for q in queries[2:]))
 
     def test_stale_feed_is_rejected(self):
         now = dt("2026-11-16T19:00:00Z")

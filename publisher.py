@@ -356,14 +356,30 @@ def recent_posts(token: str, org_id: str, channel_id: str, now: datetime | None 
     """Read all scheduled rows and the last 28 days, with a 2,000-row safety cap."""
     qstr = json.dumps
     since = ((now or datetime.now(timezone.utc)).astimezone(timezone.utc) - RETENTION).isoformat()
+    # Query the future queue separately. Buffer applies creation-date windows
+    # differently to scheduled posts and posts already sent.
+    rows = {}
+    for where, order in (("status:[scheduled]", "dueAt,direction:asc"),
+                         (f"status:[sent,sending,error],startDate:{qstr(since)}", "createdAt,direction:desc")):
+        for row in _post_pages(token, org_id, channel_id, where, order):
+            if row.get("channelId") != channel_id or not row.get("id"):
+                raise SafeError("Buffer post returned without matching channel and post ID")
+            rows[row["id"]] = row
+    return list(rows.values())
+
+
+def _post_pages(token: str, org_id: str, channel_id: str, where: str, order: str) -> list[dict]:
+    qstr = json.dumps
     cursor = None
     seen_cursors = set()
     rows: list[dict] = []
     for _ in range(20):
         after = f",after:{qstr(cursor)}" if cursor else ""
-        query = f'''query RecentPosts {{ posts(first:100{after},input:{{organizationId:{qstr(org_id)},filter:{{status:[scheduled,sent,sending,error],channelIds:[{qstr(channel_id)}],startDate:{qstr(since)}}},sort:[{{field:createdAt,direction:desc}}]}}) {{ edges {{ node {{ id text status dueAt sentAt externalLink channelId createdAt }} }} pageInfo {{hasNextPage endCursor}} }} }}'''
+        query = f'''query RecentPosts {{ posts(first:100{after},input:{{organizationId:{qstr(org_id)},filter:{{{where},channelIds:[{qstr(channel_id)}]}},sort:[{{field:{order}}}]}}) {{ edges {{ node {{ id text status dueAt sentAt externalLink channelId createdAt }} }} pageInfo {{hasNextPage endCursor}} }} }}'''
         result = (_req(query, token).get("posts") or {})
-        rows.extend(edge["node"] for edge in result.get("edges", []))
+        if not isinstance(result.get("edges"), list) or "hasNextPage" not in (result.get("pageInfo") or {}):
+            raise SafeError("Buffer did not return a complete posts page")
+        rows.extend(edge["node"] for edge in result["edges"])
         page = result.get("pageInfo") or {}
         if not page.get("hasNextPage"):
             return rows
@@ -741,14 +757,18 @@ def _queued_matches(state: dict, rows: list[dict], channel_id: str) -> list[tupl
             continue
         due = _parse_dt(item["due_at"])
         matches = [r for r in rows if r.get("channelId") == channel_id and r.get("id")
-                   and r.get("dueAt") and _parse_dt(r["dueAt"]) == due]
+                   and r.get("dueAt") and _parse_dt(r["dueAt"]).replace(second=0, microsecond=0) == due]
         if len(matches) != 1:
-            raise SafeError("expected exactly one existing Buffer post at the reserved time")
+            active = [r for r in rows if r.get("status") == "scheduled"]
+            same = [r for r in active if _normalized(r.get("text") or "") == _normalized(item["caption"])]
+            shift = round((_parse_dt(same[0]["dueAt"]) - due).total_seconds()/60) if len(same) == 1 and same[0].get("dueAt") else None
+            raise SafeError(f"reserved time matches={len(matches)}, scheduled={len(active)}, same caption={len(same)}, minute offset={shift}")
         row = matches[0]
         # The web editor can append an invisible marker after links.
         if ((row.get("text") or "").replace("\ufeff", "").strip() != item["caption"].strip()
                 or row.get("status") not in ("scheduled", "sending", "sent")):
-            raise SafeError("reserved Buffer post does not match the expected caption or status")
+            similar = _normalized(row.get("text") or "") == _normalized(item["caption"])
+            raise SafeError(f"reserved caption or status differs; normalized caption match={similar}")
         found.append((item, row))
     return found
 
