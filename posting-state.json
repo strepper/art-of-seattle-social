@@ -43,6 +43,33 @@
       "buffer_due_at": "2026-12-14T19:00:00.000Z",
       "buffer_external_link": null,
       "updated_at": "2026-12-12T20:42:22.990324+00:00"
+    },
+    "2026-12-17-thursday": {
+      "status": "skipped",
+      "reason": "no eligible event/exhibition with verified official-source evidence; checked at most six pages",
+      "candidate_checks": [
+        {
+          "event_id": "event-dreaming-room-deep-rest-2026-12-17",
+          "reason": "official source date mismatch"
+        },
+        {
+          "event_id": "event-harris-harvey-holiday-closure-2026-12-20",
+          "reason": "official source title mismatch"
+        },
+        {
+          "event_id": "event-gallery-4culture-holiday-closure-2026-12-21",
+          "reason": "official source title mismatch"
+        },
+        {
+          "event_id": "event-longest-night-solstice-ceremony-2026-12-21",
+          "reason": "official source date mismatch"
+        },
+        {
+          "event_id": "exhibition-who-am-i-without-you-buds-room-2026",
+          "reason": "official source date mismatch"
+        }
+      ],
+      "updated_at": "2026-12-17T18:35:27.518386+00:00"
     }
   },
   "attempts": [],
